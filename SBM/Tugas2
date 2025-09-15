@@ -1,0 +1,197 @@
+/* USER CODE BEGIN Header */
+/**
+  ******************************************************************************
+  * @file           : main.c
+  * @brief          : Main program body
+  ******************************************************************************
+  * @attention
+  *
+  * Copyright (c) 2025 STMicroelectronics.
+  * All rights reserved.
+  *
+  * This software is licensed under terms that can be found in the LICENSE file
+  * in the root directory of this software component.
+  * If no LICENSE file comes with this software, it is provided AS-IS.
+  *
+  ******************************************************************************
+  */
+/* USER CODE END Header */
+/* Includes ------------------------------------------------------------------*/
+#include "main.h"
+#include <stdbool.h>
+
+/* Private defines -----------------------------------------------------------*/
+#define LED1_Pin GPIO_PIN_1
+#define LED1_GPIO_Port GPIOA
+#define LED2_Pin GPIO_PIN_3
+#define LED2_GPIO_Port GPIOA
+#define BUTTON_Pin GPIO_PIN_12
+#define BUTTON_GPIO_Port GPIOB
+
+/* Private variables ---------------------------------------------------------*/
+GPIO_PinState lastButtonState = GPIO_PIN_SET;
+GPIO_PinState buttonState;
+GPIO_PinState lastStableState = GPIO_PIN_SET;
+uint32_t lastDebounceTime = 0;
+const uint32_t debounceDelay = 50;  // Debounce 50ms
+
+// Variabel untuk mendeteksi ketukan ganda
+uint8_t tapCount = 0;
+uint32_t lastTapTime = 0;
+const uint32_t doubleTapWindow = 1000;  // Jendela waktu untuk mendeteksi ketukan ganda (ms)
+bool isBlink = false;
+uint8_t blinkMode = 0;  // 0: tidak berkedip, 1: berkedip bersamaan, 2: berkedip bergantian
+
+/* Private function prototypes -----------------------------------------------*/
+void SystemClock_Config(void);
+static void MX_GPIO_Init(void);
+
+int main(void) {
+  HAL_Init();
+  SystemClock_Config();
+  MX_GPIO_Init();
+
+  // Pastikan LED mati pada awal program
+  HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_RESET);
+
+  while (1) {
+    buttonState = HAL_GPIO_ReadPin(BUTTON_GPIO_Port, BUTTON_Pin);
+
+    // Deteksi perubahan state tombol
+    if (buttonState != lastButtonState) {
+      lastDebounceTime = HAL_GetTick();
+    }
+
+    // Jika sudah melewati waktu debounce
+    if ((HAL_GetTick() - lastDebounceTime) > debounceDelay) {
+      if (buttonState != lastStableState) {
+        // State tombol baru telah "stabil" setelah debounce
+        lastStableState = buttonState;
+
+        // Jika tombol ditekan (LOGIC LOW)
+        if (buttonState == GPIO_PIN_RESET) {
+          // Hitung ketukan dalam jendela waktu double tap
+          uint32_t currentTime = HAL_GetTick();
+
+          if ((currentTime - lastTapTime) < doubleTapWindow) {
+            // Ketukan kedua terdeteksi dalam jendela waktu
+            tapCount = 2;
+          } else {
+            // Ketukan pertama
+            tapCount = 1;
+          }
+
+          lastTapTime = currentTime;
+        }
+
+        // Jika tombol dilepas (LOGIC HIGH)
+        if (buttonState == GPIO_PIN_SET) {
+          // Cek apakah kita telah melewati jendela waktu double tap
+          uint32_t currentTime = HAL_GetTick();
+
+          if ((currentTime - lastTapTime) > doubleTapWindow) {
+            // Waktu untuk mengeksekusi tindakan berdasarkan jumlah ketukan
+            if (tapCount == 1) {
+              // Satu ketukan: LED berkedip bersamaan
+              blinkMode = 1;
+
+              // Kedipkan LED bersamaan 5 kali
+              for (int i = 0; i < 5; i++) {
+                // Nyalakan kedua LED
+                HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_SET);
+                HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_SET);
+                HAL_Delay(100);
+
+                // Matikan kedua LED
+                HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_RESET);
+                HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_RESET);
+                HAL_Delay(100);
+              }
+            }
+            else if (tapCount == 2) {
+              // Dua ketukan: LED berkedip bergantian
+              blinkMode = 2;
+
+              // Kedipkan LED bergantian 5 kali
+              for (int i = 0; i < 5; i++) {
+                // LED1 nyala, LED2 mati
+                HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_SET);
+                HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_RESET);
+                HAL_Delay(100);
+
+                // LED1 mati, LED2 nyala
+                HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_RESET);
+                HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_SET);
+                HAL_Delay(100);
+              }
+
+              // Matikan kedua LED di akhir
+              HAL_GPIO_WritePin(LED1_GPIO_Port, LED1_Pin, GPIO_PIN_RESET);
+              HAL_GPIO_WritePin(LED2_GPIO_Port, LED2_Pin, GPIO_PIN_RESET);
+            }
+
+            // Reset tap count
+            tapCount = 0;
+          }
+        }
+      }
+    }
+
+    lastButtonState = buttonState;
+  }
+}
+
+void SystemClock_Config(void) {
+  RCC_OscInitTypeDef RCC_OscInitStruct = {0};
+  RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+
+  /** Configure the main internal regulator output voltage */
+  __HAL_RCC_PWR_CLK_ENABLE();
+  __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE2);
+
+  /** Initializes the RCC oscillators */
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
+  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_NONE;
+  HAL_RCC_OscConfig(&RCC_OscInitStruct);
+
+  /** Initializes the CPU, AHB, and APB buses clocks */
+  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK | RCC_CLOCKTYPE_SYSCLK | RCC_CLOCKTYPE_PCLK1 | RCC_CLOCKTYPE_PCLK2;
+  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_HSI;
+  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV1;
+  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
+  HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_0);
+}
+
+static void MX_GPIO_Init(void) {
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+
+  // Enable clock untuk GPIOA (LED) dan GPIOB (Button)
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+
+  // Konfigurasi Button (PB12) dengan Pull-Up Internal
+  GPIO_InitStruct.Pin = BUTTON_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_PULLUP;
+  HAL_GPIO_Init(BUTTON_GPIO_Port, &GPIO_InitStruct);
+
+  // Konfigurasi LED1 (PA1) dan LED2 (PA2) sebagai Output
+  GPIO_InitStruct.Pin = LED1_Pin | LED2_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(LED1_GPIO_Port, &GPIO_InitStruct);
+}
+
+void Error_Handler(void) {
+  __disable_irq();
+  while (1) {}
+}
+
+#ifdef USE_FULL_ASSERT
+void assert_failed(uint8_t *file, uint32_t line) {}
+#endif /* USE_FULL_ASSERT */
